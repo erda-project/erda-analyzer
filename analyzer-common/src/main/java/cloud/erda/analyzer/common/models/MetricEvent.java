@@ -15,6 +15,7 @@
 package cloud.erda.analyzer.common.models;
 
 import cloud.erda.analyzer.common.utils.StringBuilderUtils;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -50,14 +51,21 @@ public class MetricEvent implements Serializable {
     private long timestamp;
 
     // tags
+    @JsonIgnore
     private String[] tagKeys = new String[0];
+    @JsonIgnore
     private String[] tagValues = new String[0];
 
     // fields
+    @JsonIgnore
     private String[] fieldKeys = new String[0];
+    @JsonIgnore
     private byte[] fieldTypes = new byte[0];
+    @JsonIgnore
     private long[] fieldLongs = new long[0];
+    @JsonIgnore
     private double[] fieldDoubles = new double[0];
+    @JsonIgnore
     private String[] fieldStrings = new String[0];
 
     // copy a metric (same shallow semantics as before: shared tag/field storage)
