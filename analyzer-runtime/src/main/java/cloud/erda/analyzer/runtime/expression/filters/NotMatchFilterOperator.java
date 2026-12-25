@@ -16,6 +16,8 @@ package cloud.erda.analyzer.runtime.expression.filters;
 
 import cloud.erda.analyzer.runtime.models.ExpressionFilter;
 
+import java.util.regex.Pattern;
+
 /**
  * @author randomnil
  */
@@ -31,8 +33,8 @@ public class NotMatchFilterOperator implements FilterOperator {
         if (filter.getValue() == null || value == null) {
             return false;
         }
-        String regex = String.valueOf(filter.getValue()).replace("*", ".*").replace("?", ".?");
-        return !String.valueOf(value).matches(regex);
+        Pattern pattern = FilterPatternCache.get(String.valueOf(filter.getValue()));
+        return !pattern.matcher(String.valueOf(value)).matches();
     }
 
     public static final FilterOperator INSTANCE = new NotMatchFilterOperator();

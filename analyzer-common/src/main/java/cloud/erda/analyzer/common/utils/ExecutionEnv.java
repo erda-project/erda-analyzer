@@ -29,11 +29,22 @@ import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 
 import java.io.IOException;
 import java.net.URI;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 @Slf4j
 public class ExecutionEnv {
+
+    private static final Pattern JOB_ID_PATTERN = Pattern.compile("[0-9a-f]{32}");
+    private static final long CHECKPOINT_CLEAN_TTL_MILLIS = 24L * 60 * 60 * 1000;
+
     public static ParameterTool createParameterTool(final String[] args) throws Exception {
         return ParameterTool
                 .fromPropertiesFile(ExecutionEnv.class.getResourceAsStream("/application.properties"))
@@ -64,6 +75,7 @@ public class ExecutionEnv {
             env.getCheckpointConfig().enableExternalizedCheckpoints(CheckpointConfig.ExternalizedCheckpointCleanup.RETAIN_ON_CANCELLATION);
             String stateBackend = parameterTool.get(Constants.STREAM_STATE_BACKEND, Constants.STATE_BACKEND_MEMORY);
             String fsStateBackendPath = parameterTool.get(Constants.STREAM_FS_STATE_BACKEND_PATH, "file:///tmp/checkpoints");
+            cleanExpiredCheckpoints(fsStateBackendPath);
             if (stateBackend.equals(Constants.STATE_BACKEND_MEMORY)) {
                 env.setStateBackend(new MemoryStateBackend(5 * 1024 * 1024 * 100));
             }
@@ -81,6 +93,62 @@ public class ExecutionEnv {
         env.setStreamTimeCharacteristic(TimeCharacteristic.EventTime);
         env.setRestartStrategy(RestartStrategies.fixedDelayRestart(Integer.MAX_VALUE, Time.minutes(1)));
         return env;
+    }
+
+    /**
+     * Remove checkpoint directories left over by previous jobs. A directory is only
+     * considered expired when its name is a 32-char hex job id and its modification
+     * time is older than 24 hours, so the checkpoint directory of a running job
+     * (which is updated every checkpoint interval) is never touched.
+     */
+    private static void cleanExpiredCheckpoints(String fsStateBackendPath) {
+        if (fsStateBackendPath == null || !fsStateBackendPath.startsWith("file:")) {
+            return;
+        }
+        try {
+            Path root = Paths.get(new URI(fsStateBackendPath));
+            if (!Files.isDirectory(root)) {
+                return;
+            }
+            long expireBefore = System.currentTimeMillis() - CHECKPOINT_CLEAN_TTL_MILLIS;
+            try (java.nio.file.DirectoryStream<Path> children = Files.newDirectoryStream(root)) {
+                for (Path child : children) {
+                    if (!Files.isDirectory(child)) {
+                        continue;
+                    }
+                    if (!JOB_ID_PATTERN.matcher(child.getFileName().toString()).matches()) {
+                        continue;
+                    }
+                    if (Files.getLastModifiedTime(child).toMillis() >= expireBefore) {
+                        continue;
+                    }
+                    deleteCheckpointDirectory(child);
+                    log.info("Removed expired checkpoint directory {}", child);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Failed to clean expired checkpoints under {}", fsStateBackendPath, e);
+        }
+    }
+
+    private static void deleteCheckpointDirectory(Path directory) {
+        try {
+            Files.walkFileTree(directory, new SimpleFileVisitor<Path>() {
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                    Files.deleteIfExists(file);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult postVisitDirectory(Path dir, IOException exc) throws IOException {
+                    Files.deleteIfExists(dir);
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException e) {
+            log.warn("Failed to delete expired checkpoint directory {}", directory, e);
+        }
     }
 
     private static Map<String, String> getenv() {
